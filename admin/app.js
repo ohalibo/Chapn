@@ -13,15 +13,12 @@ const TABS = [
   { key: "members", label: "팀원 관리" },
   { key: "weeks", label: "주차 관리" },
   { key: "progress", label: "주차별 작성 현황" },
-  { key: "months", label: "월 관리" },
-  { key: "monthProgress", label: "월간 작성 현황" },
   { key: "notices", label: "공지 빌더" },
 ];
 
 let store = null;
 let members = [];
 let weeks = [];
-let months = [];
 let allEntries = new Map();
 let activeTab = "members";
 
@@ -146,10 +143,6 @@ async function boot() {
     weeks = list;
     refreshTabData();
   });
-  store.subscribeMonths((list) => {
-    months = list;
-    refreshTabData();
-  });
   store.subscribeAllEntries((map) => {
     allEntries = map;
     refreshTabData();
@@ -165,8 +158,6 @@ function refreshTabData() {
   if (activeTab === "members") renderMembersTab(main);
   else if (activeTab === "weeks") renderPeriodTab("week", main);
   else if (activeTab === "progress") renderPeriodProgressTab("week", main);
-  else if (activeTab === "months") renderPeriodTab("month", main);
-  else if (activeTab === "monthProgress") renderPeriodProgressTab("month", main);
 }
 
 function render() {
@@ -201,8 +192,6 @@ function render() {
   if (activeTab === "members") renderMembersTab(main);
   else if (activeTab === "weeks") renderPeriodTab("week", main);
   else if (activeTab === "progress") renderPeriodProgressTab("week", main);
-  else if (activeTab === "months") renderPeriodTab("month", main);
-  else if (activeTab === "monthProgress") renderPeriodProgressTab("month", main);
   else mountBuilder(main, store);
 }
 
@@ -549,10 +538,7 @@ function renderMembersTab(main) {
 // ---------------------------------------------------------------------------
 // 주차 관리 / 월 관리 (동일한 규칙, kind로만 구분)
 // ---------------------------------------------------------------------------
-function periodConfig(kind) {
-  if (kind === "month") {
-    return { unitLabel: "월", periods: months, idPrefix: "m", saveMethod: "saveMonth", deleteMethod: "deleteMonth" };
-  }
+function periodConfig() {
   return { unitLabel: "주차", periods: weeks, idPrefix: "w", saveMethod: "saveWeek", deleteMethod: "deleteWeek" };
 }
 
@@ -561,7 +547,7 @@ function nextPeriodNumber(periods) {
 }
 
 function renderPeriodProgressTab(kind, main) {
-  const cfg = periodConfig(kind);
+  const cfg = periodConfig();
   main.innerHTML = `
     <div class="section-card">
       <h2 class="section-title">${cfg.unitLabel}별 작성 현황</h2>
@@ -572,7 +558,7 @@ function renderPeriodProgressTab(kind, main) {
 }
 
 function renderPeriodProgressTable(kind) {
-  const cfg = periodConfig(kind);
+  const cfg = periodConfig();
   const periods = cfg.periods;
   if (members.length === 0 || periods.length === 0) {
     return `<p class="empty-state">팀원과 ${cfg.unitLabel}를 먼저 등록해주세요.</p>`;
@@ -595,7 +581,7 @@ function renderPeriodProgressTable(kind) {
 
 function renderPeriodTab(kind, main) {
   clearAllPanels();
-  const cfg = periodConfig(kind);
+  const cfg = periodConfig();
   const periods = cfg.periods;
   const nextN = nextPeriodNumber(periods);
   main.innerHTML = `

@@ -34,6 +34,7 @@ let mountedViewKey = null;
 let membersLoaded = false;
 let weeksLoaded = false;
 let monthsLoaded = false;
+let announcementsLoaded = false;
 
 init();
 
@@ -64,6 +65,7 @@ async function init() {
   });
   store.subscribeAnnouncements((list) => {
     announcements = list;
+    announcementsLoaded = true;
     render();
   });
   store.subscribeAllComments((list) => {
@@ -408,14 +410,6 @@ function updateSidebarNav(route) {
         ${sidebarIcon()}<span class="sb-label">${esc(w.label)}</span>
       </button>`
     ).join("")}
-    ${MONTHS.length > 0 ? `
-    <div class="sb-section-title">월간</div>
-    ${MONTHS.map(
-      (m) => `
-      <button class="sb-item ${route.kind === "month" && route.n === m.n ? "active" : ""}" data-hash="#/month/${m.n}">
-        ${sidebarIcon()}<span class="sb-label">${esc(m.label)}</span>
-      </button>`
-    ).join("")}` : ""}
   `;
 
   function closeMobileSidebar() {
@@ -477,6 +471,13 @@ function render() {
   if (route.view === "notice") {
     const key = `notice:${route.noticeId}`;
     if (key === mountedViewKey) return; // 같은 공지를 계속 보고 있는 중 — 댓글 입력창을 건드리지 않아요.
+    // 새로고침 직후처럼 공지 목록이 아직 안 왔으면, 진짜로 없는 공지인지
+    // 아직 판단할 수 없어요. mountedViewKey를 확정하지 않고 기다려요.
+    if (!announcementsLoaded) {
+      const view = document.getElementById("view");
+      if (view) view.innerHTML = `<div class="empty-state">불러오는 중...</div>`;
+      return;
+    }
     mountedViewKey = key;
     renderNotice(route.noticeId);
     return;
@@ -513,9 +514,11 @@ function periodFolderTiles(kind, periods) {
 
 function renderWeeks() {
   const view = document.getElementById("view");
-  const globalNotices = announcements.filter((a) => !a.month);
-  if (WEEKS.length === 0 && MONTHS.length === 0 && globalNotices.length === 0) {
-    view.innerHTML = `<div class="empty-state">아직 등록된 주차/월간이 없어요. 운영진에게 문의해주세요.</div>`;
+  // 월간 폴더는 공개 화면에서 더 이상 쓰지 않아서, 예전에 월별로 지정해둔
+  // 공지도 여기서는 전체 공지처럼 함께 보여줘요.
+  const globalNotices = announcements;
+  if (WEEKS.length === 0 && globalNotices.length === 0) {
+    view.innerHTML = `<div class="empty-state">아직 등록된 주차가 없어요. 운영진에게 문의해주세요.</div>`;
     return;
   }
 
@@ -529,7 +532,6 @@ function renderWeeks() {
   view.innerHTML = `
     ${globalNotices.length > 0 ? `<div class="file-grid">${noticeTiles}</div><hr class="section-divider" />` : ""}
     ${WEEKS.length > 0 ? `<div class="folder-grid">${periodFolderTiles("week", WEEKS)}</div>` : ""}
-    ${MONTHS.length > 0 ? `${WEEKS.length > 0 ? '<hr class="section-divider" />' : ""}<div class="folder-grid">${periodFolderTiles("month", MONTHS)}</div>` : ""}
   `;
   view.querySelectorAll(".folder-tile, .file-tile").forEach((el) => {
     el.addEventListener("click", () => go(el.dataset.hash));
