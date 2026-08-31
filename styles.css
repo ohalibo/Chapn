@@ -910,7 +910,8 @@ button, input, textarea { font-family: inherit; color: inherit; }
   white-space: pre-wrap;
   color: var(--ink);
 }
-.notice-body .photo-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 14px 12px; }
+.notice-body .photo-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px 14px; }
+.notice-body .photo-thumb { aspect-ratio: 1/1; }
 
 /* ---------- Buttons ---------- */
 .primary-btn {
