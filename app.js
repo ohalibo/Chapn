@@ -129,6 +129,8 @@ function parseHash() {
   if (parts[0] === "notice" && parts[1]) {
     return { view: "notice", noticeId: decodeURIComponent(parts[1]) };
   }
+  if (parts[0] === "notices") return { view: "notices" };
+  if (parts[0] === "usage") return { view: "usage" };
   return { view: "weeks" };
 }
 
@@ -184,11 +186,12 @@ function folderIcon(color) {
   </svg>`;
 }
 
-function documentIcon() {
+function documentIcon(noticeType) {
+  const barColor = noticeType === "usage" ? "var(--stamp-yellow)" : "var(--stamp)";
   return `<svg viewBox="0 0 54 54" xmlns="http://www.w3.org/2000/svg">
     <path d="M10 3h22l10 10v34a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z" fill="#fbfbf9" stroke="#d8d6cd" stroke-width="1"/>
     <path d="M32 3v8a2 2 0 0 0 2 2h8L32 3Z" fill="#e7e5de"/>
-    <rect x="14" y="24" width="18" height="3" rx="1.5" fill="#c1402a"/>
+    <rect x="14" y="24" width="18" height="3" rx="1.5" fill="${barColor}"/>
     <rect x="14" y="31" width="24" height="2.4" rx="1.2" fill="#d8d6cd"/>
     <rect x="14" y="37" width="24" height="2.4" rx="1.2" fill="#d8d6cd"/>
     <rect x="14" y="43" width="16" height="2.4" rx="1.2" fill="#d8d6cd"/>
@@ -410,6 +413,13 @@ function updateSidebarNav(route) {
         ${sidebarIcon()}<span class="sb-label">${esc(w.label)}</span>
       </button>`
     ).join("")}
+    <div class="sb-section-title">공지</div>
+    <button class="sb-item ${route.view === "notices" ? "active" : ""}" data-hash="#/notices">
+      ${sidebarIcon()}<span class="sb-label">공지사항</span>
+    </button>
+    <button class="sb-item ${route.view === "usage" ? "active" : ""}" data-hash="#/usage">
+      ${sidebarIcon()}<span class="sb-label">내역보기</span>
+    </button>
   `;
 
   function closeMobileSidebar() {
@@ -493,6 +503,8 @@ function render() {
 
   if (route.view === "weeks") renderWeeks();
   else if (route.view === "people") renderPeople(route.kind, route.n);
+  else if (route.view === "notices") renderNoticeList("notice");
+  else if (route.view === "usage") renderNoticeList("usage");
 }
 
 // ---------------------------------------------------------------------------
@@ -514,26 +526,35 @@ function periodFolderTiles(kind, periods) {
 
 function renderWeeks() {
   const view = document.getElementById("view");
-  // 월간 폴더는 공개 화면에서 더 이상 쓰지 않아서, 예전에 월별로 지정해둔
-  // 공지도 여기서는 전체 공지처럼 함께 보여줘요.
-  const globalNotices = announcements;
-  if (WEEKS.length === 0 && globalNotices.length === 0) {
+  if (WEEKS.length === 0) {
     view.innerHTML = `<div class="empty-state">아직 등록된 주차가 없어요. 운영진에게 문의해주세요.</div>`;
     return;
   }
+  view.innerHTML = `<div class="folder-grid">${periodFolderTiles("week", WEEKS)}</div>`;
+  view.querySelectorAll(".folder-tile").forEach((el) => {
+    el.addEventListener("click", () => go(el.dataset.hash));
+  });
+}
 
-  const noticeTiles = globalNotices.map((a) => `
+// ---------------------------------------------------------------------------
+// View: notice list (공지사항 / 내역보기 — noticeType으로 구분된 두 개의 탭)
+// ---------------------------------------------------------------------------
+function renderNoticeList(noticeType) {
+  const view = document.getElementById("view");
+  const list = announcements.filter((a) => (a.noticeType || "notice") === noticeType);
+  if (list.length === 0) {
+    const emptyMsg = noticeType === "usage" ? "아직 등록된 사용내역이 없어요." : "아직 등록된 공지사항이 없어요.";
+    view.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+    return;
+  }
+  const tiles = list.map((a) => `
     <button class="file-tile" data-hash="#/notice/${encodeURIComponent(a.id)}">
-      ${documentIcon()}
+      ${documentIcon(a.noticeType)}
       <span class="ft-label">${esc(a.title || "제목 없음")}</span>
     </button>
   `).join("");
-
-  view.innerHTML = `
-    ${globalNotices.length > 0 ? `<div class="file-grid">${noticeTiles}</div><hr class="section-divider" />` : ""}
-    ${WEEKS.length > 0 ? `<div class="folder-grid">${periodFolderTiles("week", WEEKS)}</div>` : ""}
-  `;
-  view.querySelectorAll(".folder-tile, .file-tile").forEach((el) => {
+  view.innerHTML = `<div class="file-grid">${tiles}</div>`;
+  view.querySelectorAll(".file-tile").forEach((el) => {
     el.addEventListener("click", () => go(el.dataset.hash));
   });
 }
@@ -564,19 +585,8 @@ function renderPeople(kind, n) {
     `;
   }).join("");
 
-  const monthNotices = kind === "month" ? announcements.filter((a) => a.month === n) : [];
-  const noticeTiles = monthNotices.map((a) => `
-    <button class="file-tile" data-hash="#/notice/${encodeURIComponent(a.id)}">
-      ${documentIcon()}
-      <span class="ft-label">${esc(a.title || "제목 없음")}</span>
-    </button>
-  `).join("");
-
-  view.innerHTML = `
-    ${monthNotices.length > 0 ? `<div class="file-grid">${noticeTiles}</div><hr class="section-divider" />` : ""}
-    <div class="folder-grid">${tiles}</div>
-  `;
-  view.querySelectorAll(".folder-tile, .file-tile").forEach((el) => {
+  view.innerHTML = `<div class="folder-grid">${tiles}</div>`;
+  view.querySelectorAll(".folder-tile").forEach((el) => {
     el.addEventListener("click", () => go(el.dataset.hash));
   });
 }

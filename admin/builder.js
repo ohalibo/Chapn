@@ -60,11 +60,12 @@ export function mountBuilder(container, store) {
     document.getElementById("new-post-btn").addEventListener("click", () => selectPost(null));
   }
 
-  function docIcon() {
+  function docIcon(noticeType) {
+    const barColor = noticeType === "usage" ? "#c98f1c" : "#c1402a";
     return `<svg viewBox="0 0 24 24" class="pl-icon" xmlns="http://www.w3.org/2000/svg">
       <path d="M5 2h9l5 5v15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" fill="#fbfbf9" stroke="#d8d6cd" stroke-width="1"/>
       <path d="M14 2v4a1 1 0 0 0 1 1h4L14 2Z" fill="#e7e5de"/>
-      <rect x="7" y="12" width="8" height="1.6" rx="0.8" fill="#c1402a"/>
+      <rect x="7" y="12" width="8" height="1.6" rx="0.8" fill="${barColor}"/>
       <rect x="7" y="15.4" width="10" height="1.4" rx="0.7" fill="#d8d6cd"/>
       <rect x="7" y="18.4" width="6" height="1.4" rx="0.7" fill="#d8d6cd"/>
     </svg>`;
@@ -80,10 +81,10 @@ export function mountBuilder(container, store) {
     listEl.innerHTML = announcements
       .map((a) => `
       <li data-id="${a.id}" class="${selectedId === a.id ? "active" : ""}">
-        ${docIcon()}
+        ${docIcon(a.noticeType)}
         <div class="pl-text">
           <div class="pl-title">${esc(a.title || "제목 없음")}</div>
-          <div class="pl-meta">${formatDate(a.updatedAt)}</div>
+          <div class="pl-meta">${formatDate(a.updatedAt)} · ${a.noticeType === "usage" ? "사용내역" : "공지사항"}</div>
         </div>
       </li>`)
       .join("");
@@ -99,10 +100,10 @@ export function mountBuilder(container, store) {
     }
     selectedId = id;
     if (id === null) {
-      draft = { title: "", blocks: [] };
+      draft = { title: "", blocks: [], noticeType: "notice" };
     } else {
       const a = announcements.find((x) => x.id === id);
-      draft = { title: a?.title || "", blocks: (a?.blocks || []).map((b) => ({ ...b })) };
+      draft = { title: a?.title || "", blocks: (a?.blocks || []).map((b) => ({ ...b })), noticeType: a?.noticeType || "notice" };
     }
     dirty = false;
 
@@ -139,6 +140,13 @@ export function mountBuilder(container, store) {
           <input type="text" id="post-title" placeholder="공지 제목" />
         </div>
         <div class="field">
+          <label class="field-label">구분</label>
+          <div class="scope-row">
+            <label class="scope-option"><input type="radio" name="notice-type" value="notice" ${draft.noticeType !== "usage" ? "checked" : ""} /> 공지사항</label>
+            <label class="scope-option"><input type="radio" name="notice-type" value="usage" ${draft.noticeType === "usage" ? "checked" : ""} /> 사용내역</label>
+          </div>
+        </div>
+        <div class="field">
           <label class="field-label">내용 블록</label>
           <div class="block-list" id="block-list"></div>
           <div class="block-add-row" style="margin-top:10px;">
@@ -169,6 +177,13 @@ export function mountBuilder(container, store) {
     titleInput.addEventListener("input", (e) => {
       draft.title = e.target.value;
       markDirty();
+    });
+
+    pane.querySelectorAll('input[name="notice-type"]').forEach((radio) => {
+      radio.addEventListener("change", () => {
+        if (radio.checked) draft.noticeType = radio.value;
+        markDirty();
+      });
     });
 
     renderBlockList();
@@ -373,6 +388,7 @@ export function mountBuilder(container, store) {
       const newId = await store.saveAnnouncement(selectedId, {
         title: draft.title,
         blocks: draft.blocks,
+        noticeType: draft.noticeType,
         month: null,
       });
       selectedId = newId;
