@@ -716,6 +716,11 @@ function renderPeriodTab(kind, main) {
     const raw = document.getElementById("active-from-week").value.trim();
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0) { errorEl.textContent = "1 이상의 숫자를 입력해주세요."; return; }
-    await store.saveSettings({ activeFromWeek: n });
+    try {
+      await store.saveSettings({ activeFromWeek: n });
+    } catch (err) {
+      console.error(err);
+      errorEl.textContent = "저장에 실패했어요. (Firestore 보안 규칙에 settings 컬렉션이 허용되어 있는지 확인해주세요)";
+    }
   });
 }

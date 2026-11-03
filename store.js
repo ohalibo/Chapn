@@ -505,9 +505,16 @@ async function createFirestoreStore() {
     },
 
     subscribeSettings(cb) {
-      return onSnapshot(settingsDocRef, (snap) => {
-        cb(snap.exists() ? snap.data() : { activeFromWeek: 1 });
-      });
+      return onSnapshot(
+        settingsDocRef,
+        (snap) => cb(snap.exists() ? snap.data() : { activeFromWeek: 1 }),
+        (err) => {
+          // settings 컬렉션에 대한 Firestore 보안 규칙이 아직 추가되지 않았으면
+          // 여기로 떨어져요. 권한 문제여도 앱 전체가 멈추면 안 되니 기본값으로.
+          console.error("settings 구독 실패 (Firestore 보안 규칙을 확인해주세요):", err);
+          cb({ activeFromWeek: 1 });
+        }
+      );
     },
 
     async saveSettings(fields) {
