@@ -20,6 +20,7 @@ let store = null;
 let members = [];
 let weeks = [];
 let allEntries = new Map();
+let settings = { activeFromWeek: 1 };
 let activeTab = "members";
 
 init();
@@ -145,6 +146,10 @@ async function boot() {
   });
   store.subscribeAllEntries((map) => {
     allEntries = map;
+    refreshTabData();
+  });
+  store.subscribeSettings((s) => {
+    settings = s || { activeFromWeek: 1 };
     refreshTabData();
   });
 }
@@ -588,6 +593,22 @@ function renderPeriodTab(kind, main) {
     <div class="section-card">
       <div class="section-head-row">
         <div>
+          <h2 class="section-title">공개 범위 (아카이빙)</h2>
+          <p class="section-sub">여기 설정한 번호보다 이전 주차는 사이드바/전체보기에서 숨겨지고, 데이터도 불러오지 않아서 앱이 더 가벼워져요. 기존 회고 내용은 삭제되지 않고 그대로 보존돼요.</p>
+        </div>
+      </div>
+      <form class="inline-form" id="archive-settings-form" novalidate>
+        <div class="field">
+          <label class="field-label" for="active-from-week">몇 주차부터 보여줄까요?</label>
+          <input type="text" id="active-from-week" inputmode="numeric" style="width:70px" value="${settings.activeFromWeek || 1}" />
+        </div>
+        <button type="submit" class="btn btn-accent">저장</button>
+        <span class="form-error" id="archive-settings-error"></span>
+      </form>
+    </div>
+    <div class="section-card">
+      <div class="section-head-row">
+        <div>
           <h2 class="section-title">${cfg.unitLabel}별 날짜</h2>
           <p class="section-sub">각 ${cfg.unitLabel}의 이름과 시작/종료일을 자유롭게 바꿀 수 있어요. 입력 후 다른 곳을 클릭하면 자동 저장돼요.</p>
         </div>
@@ -686,5 +707,15 @@ function renderPeriodTab(kind, main) {
     if (periods.some((p) => p.n === n)) { errorEl.textContent = `이미 있는 ${cfg.unitLabel} 번호예요.`; return; }
     await store[cfg.saveMethod]({ id: String(n), n, label, start, end });
     e.target.reset();
+  });
+
+  document.getElementById("archive-settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errorEl = document.getElementById("archive-settings-error");
+    errorEl.textContent = "";
+    const raw = document.getElementById("active-from-week").value.trim();
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) { errorEl.textContent = "1 이상의 숫자를 입력해주세요."; return; }
+    await store.saveSettings({ activeFromWeek: n });
   });
 }

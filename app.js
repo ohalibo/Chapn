@@ -35,6 +35,8 @@ let membersLoaded = false;
 let weeksLoaded = false;
 let monthsLoaded = false;
 let announcementsLoaded = false;
+let activeFromWeek = 1; // 이 번호 이전 주차는 사이드바/전체보기에서 숨기고, 데이터도 불러오지 않아요.
+let allEntriesUnsub = null;
 
 init();
 
@@ -49,8 +51,15 @@ async function init() {
     membersLoaded = true;
     render();
   });
-  store.subscribeAllEntries((map) => {
-    allEntries = map;
+  store.subscribeSettings((s) => {
+    const next = (s && s.activeFromWeek) || 1;
+    if (next === activeFromWeek && allEntriesUnsub) return;
+    activeFromWeek = next;
+    if (allEntriesUnsub) allEntriesUnsub();
+    allEntriesUnsub = store.subscribeAllEntries((map) => {
+      allEntries = map;
+      render();
+    }, activeFromWeek);
     render();
   });
   store.subscribeWeeks((list) => {
@@ -144,6 +153,12 @@ function entryKey(kind, n, person) {
 
 function periodsFor(kind) {
   return kind === "month" ? MONTHS : WEEKS;
+}
+
+// 사이드바/전체보기에 노출할 주차만 걸러내요. 숨겨진(아카이브된) 주차도
+// 직접 링크(해시)로는 그대로 열람 가능하고, 데이터 자체도 지워지지 않아요.
+function visibleWeeks() {
+  return WEEKS.filter((w) => w.n >= activeFromWeek);
 }
 
 function isEntryFilled(e) {
@@ -407,7 +422,7 @@ function updateSidebarNav(route) {
       ${sidebarIcon()}<span class="sb-label">전체보기</span>
     </button>
     <div class="sb-section-title">주차</div>
-    ${WEEKS.map(
+    ${visibleWeeks().map(
       (w) => `
       <button class="sb-item ${route.kind === "week" && route.n === w.n ? "active" : ""}" data-hash="#/week/${w.n}">
         ${sidebarIcon()}<span class="sb-label">${esc(w.label)}</span>
@@ -526,11 +541,12 @@ function periodFolderTiles(kind, periods) {
 
 function renderWeeks() {
   const view = document.getElementById("view");
-  if (WEEKS.length === 0) {
+  const weeks = visibleWeeks();
+  if (weeks.length === 0) {
     view.innerHTML = `<div class="empty-state">아직 등록된 주차가 없어요. 운영진에게 문의해주세요.</div>`;
     return;
   }
-  view.innerHTML = `<div class="folder-grid">${periodFolderTiles("week", WEEKS)}</div>`;
+  view.innerHTML = `<div class="folder-grid">${periodFolderTiles("week", weeks)}</div>`;
   view.querySelectorAll(".folder-tile").forEach((el) => {
     el.addEventListener("click", () => go(el.dataset.hash));
   });

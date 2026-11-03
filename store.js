@@ -26,6 +26,7 @@ function createLocalStore() {
     months: new Set(),
     announcements: new Set(),
     comments: new Set(),
+    settings: new Set(),
   };
 
   function seed() {
@@ -82,6 +83,7 @@ function createLocalStore() {
       if (!data.months) data.months = [];
       if (!data.announcements) data.announcements = [];
       if (!data.comments) data.comments = [];
+      if (!data.settings) data.settings = { activeFromWeek: 1 };
       return data;
     } catch {
       const data = seed();
@@ -189,11 +191,31 @@ function createLocalStore() {
       notify("entries");
     },
 
-    subscribeAllEntries(cb) {
-      const handler = (data) => cb(new Map(Object.entries(data.entries)));
+    subscribeAllEntries(cb, minWeek) {
+      const handler = (data) => {
+        const entries = Object.entries(data.entries);
+        const filtered = minWeek && minWeek > 1
+          ? entries.filter(([, e]) => e.week != null && e.week >= minWeek)
+          : entries;
+        cb(new Map(filtered));
+      };
       handler(load());
       listeners.entries.add(handler);
       return () => listeners.entries.delete(handler);
+    },
+
+    subscribeSettings(cb) {
+      const handler = (data) => cb(data.settings || { activeFromWeek: 1 });
+      handler(load());
+      listeners.settings.add(handler);
+      return () => listeners.settings.delete(handler);
+    },
+
+    async saveSettings(fields) {
+      const data = load();
+      data.settings = { ...data.settings, ...fields };
+      save(data);
+      notify("settings");
     },
 
     subscribeWeeks(cb) {
@@ -393,6 +415,7 @@ async function createFirestoreStore() {
   const monthsCol = collection(db, "months");
   const announcementsCol = collection(db, "announcements");
   const commentsCol = collection(db, "comments");
+  const settingsDocRef = doc(db, "settings", "general");
 
   return {
     mode: "live",
@@ -472,12 +495,23 @@ async function createFirestoreStore() {
       );
     },
 
-    subscribeAllEntries(cb) {
-      return onSnapshot(entriesCol, (snap) => {
+    subscribeAllEntries(cb, minWeek) {
+      const target = minWeek && minWeek > 1 ? query(entriesCol, where("week", ">=", minWeek)) : entriesCol;
+      return onSnapshot(target, (snap) => {
         const map = new Map();
         snap.docs.forEach((d) => map.set(d.id, d.data()));
         cb(map);
       });
+    },
+
+    subscribeSettings(cb) {
+      return onSnapshot(settingsDocRef, (snap) => {
+        cb(snap.exists() ? snap.data() : { activeFromWeek: 1 });
+      });
+    },
+
+    async saveSettings(fields) {
+      await setDoc(settingsDocRef, fields, { merge: true });
     },
 
     subscribeWeeks(cb) {
