@@ -7,6 +7,11 @@ import {
   formatRange,
   hslToHex,
   DEFAULT_MEMBER_COLOR,
+  DEFAULT_RETRO_QUESTION,
+  DEFAULT_COMMIT_QUESTION,
+  RETRO_QUESTIONS,
+  COMMIT_QUESTIONS,
+  QUESTION_REROLL_LIMIT,
 } from "./config.js";
 
 const root = document.getElementById("app");
@@ -649,6 +654,10 @@ function renderEntry(kind, n, person) {
       keep: entry?.keep || "",
       problem: entry?.problem || "",
       try: entry?.try || "",
+      retroQuestion: entry?.retroQuestion || "",
+      commitQuestion: entry?.commitQuestion || "",
+      retroRerollsLeft: Number.isFinite(entry?.retroRerollsLeft) ? entry.retroRerollsLeft : QUESTION_REROLL_LIMIT,
+      commitRerollsLeft: Number.isFinite(entry?.commitRerollsLeft) ? entry.commitRerollsLeft : QUESTION_REROLL_LIMIT,
       shareLink: entry?.shareLink ?? entry?.share ?? "",
       shareText: entry?.shareText || "",
       shareType: entry?.shareType === "text" ? "text" : "link",
@@ -678,13 +687,35 @@ function formatDateTime(ts) {
   return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-const KPT_FIELDS = [
-  { key: "keep", title: "Keep", desc: "이번 주 잘한 일" },
-  { key: "problem", title: "Problem", desc: "아쉬웠던 일" },
-  { key: "try", title: "Try", desc: "다음 주 시도해볼 일" },
-];
-const SHARE_FIELD = { key: "share", title: "Share", desc: "공유하고 싶은 것" };
-const MUSIC_FIELD = { key: "music", title: "Music", desc: "듣고 싶은 노래 (유튜브/사운드클라우드 링크)" };
+// 회고/다짐 2칸 구조. 질문 문구는 "이 회고 글(draft)에 이미 뽑혀 저장된
+// 질문" > "그 주차(w)에 어드민이 지정해둔 질문" > "기본 문구" 순서로
+// 정해져요. 작성하는 사람은 각 칸마다 QUESTION_REROLL_LIMIT번까지 직접
+// "다른 질문"으로 바꿀 수 있고(아래 renderEntryBody의 🎲 버튼), 한 번
+// 바꾸면 바로 저장돼서 새로고침해도 다시 리필되지 않아요.
+// 예전 Keep/Problem/Try 3칸 중 problem 칸에 이미 써둔 내용은
+// renderEntryBody에서 별도로(읽기 전용으로) 보여줘서 데이터가 사라지지
+// 않게 해요.
+function retroTryFields(draft, w) {
+  return [
+    {
+      key: "keep",
+      title: "회고",
+      desc: (draft && draft.retroQuestion) || (w && w.retroQuestion) || DEFAULT_RETRO_QUESTION,
+      bank: RETRO_QUESTIONS,
+      questionField: "retroQuestion",
+      rerollsField: "retroRerollsLeft",
+    },
+    {
+      key: "try",
+      title: "다짐",
+      desc: (draft && draft.commitQuestion) || (w && w.commitQuestion) || DEFAULT_COMMIT_QUESTION,
+      bank: COMMIT_QUESTIONS,
+      questionField: "commitQuestion",
+      rerollsField: "commitRerollsLeft",
+    },
+  ];
+}
+const SHARE_FIELD = { key: "share", title: "공유하기", desc: "공유하고 싶은 것" };
 
 function isHttpUrl(str) {
   try {
@@ -775,76 +806,149 @@ function renderLinkField(container, { getValue, setValue, editable, emptyText })
   return { refresh: showDisplay };
 }
 
-// Share 칸을 "링크" 모드(renderLinkField 그대로)와 "글" 모드(자동으로
-// 늘어나는 textarea, Keep/Problem/Try와 같은 방식) 중에 골라 쓸 수 있게 해줍니다.
+const SHARE_MODES = [
+  { key: "link", label: "링크" },
+  { key: "text", label: "글" },
+  { key: "music", label: "음악" },
+];
+
+function shareModeHasContent(mode) {
+  if (mode === "link") return !!(draft.shareLink && draft.shareLink.trim());
+  if (mode === "text") return !!(draft.shareText && draft.shareText.trim());
+  if (mode === "music") return !!(draft.music && draft.music.trim());
+  return false;
+}
+
+// 음악 입력칸 + Now Playing 미리보기를 그려 넣습니다. share 칸의 "음악" 모드
+// 안에서 쓰여요.
+function mountMusicEditor(container) {
+  container.innerHTML = `
+    <input type="url" id="kpt-music" placeholder="유튜브 또는 사운드클라우드 링크" />
+    <div class="now-playing-hint" id="music-hint" hidden>유튜브 또는 사운드클라우드 링크 형식이 아니에요. 링크를 다시 확인해주세요.</div>
+    <div class="now-playing" id="now-playing-edit" hidden></div>
+  `;
+  const musicInput = container.querySelector("#kpt-music");
+  const musicHint = container.querySelector("#music-hint");
+  const musicPreview = container.querySelector("#now-playing-edit");
+  let previewMusicKey = null;
+  function syncMusicPreview() {
+    const value = (draft.music || "").trim();
+    const source = detectMusicSource(value);
+    musicHint.hidden = !(value && !source);
+    const key = source ? `${source.type}:${source.id || source.url}` : null;
+    if (key === previewMusicKey) return;
+    previewMusicKey = key;
+    teardownNowPlaying();
+    if (source) {
+      musicPreview.hidden = false;
+      mountNowPlaying(musicPreview, source, {
+        getTitle: () => draft.musicTitle,
+        setTitle: (v) => { draft.musicTitle = v; },
+        editable: true,
+      });
+    } else {
+      musicPreview.hidden = true;
+      musicPreview.innerHTML = "";
+    }
+  }
+  musicInput.value = draft.music;
+  applyFieldCleanState(musicInput, draft.music);
+  musicInput.addEventListener("input", (e) => {
+    draft.music = e.target.value;
+    e.target.classList.remove("is-clean");
+    markDirty();
+    syncMusicPreview();
+  });
+  syncMusicPreview();
+}
+
+// 음악을 읽기 전용으로 보여줍니다(Now Playing 플레이어 또는 잘못된 링크 안내).
+function mountMusicReadonly(container) {
+  const source = detectMusicSource(draft.music);
+  container.innerHTML = "";
+  if (source) {
+    const mount = document.createElement("div");
+    mount.className = "now-playing";
+    container.appendChild(mount);
+    mountNowPlaying(mount, source, { getTitle: () => draft.musicTitle, editable: false });
+  } else {
+    container.innerHTML = `<div class="readonly-content">유튜브 또는 사운드클라우드 링크가 아니에요: ${esc(draft.music)}</div>`;
+  }
+}
+
+// 공유하기 칸을 "링크"(renderLinkField) / "글"(자동 높이 textarea) / "음악"
+// (Now Playing 플레이어) 3가지 모드 중 골라 쓸 수 있게 해줍니다.
 function mountShareField(container, editable) {
   if (!editable) {
-    const hasLink = !!(draft.shareLink && draft.shareLink.trim());
-    const hasText = !!(draft.shareText && draft.shareText.trim());
+    const available = SHARE_MODES.filter((m) => shareModeHasContent(m.key));
+    if (available.length === 0) {
+      container.innerHTML = `<div class="readonly-content">작성하지 않았어요.</div>`;
+      return;
+    }
 
-    // 링크랑 글을 둘 다 적어놨으면, 보는 사람이 토글로 둘 다 볼 수 있게 해요.
-    // 하나만 적었으면 굳이 토글 없이 그것만 바로 보여줘요.
-    if (hasLink && hasText) {
-      let viewMode = draft.shareType === "text" ? "text" : "link";
+    let viewMode = available.some((m) => m.key === draft.shareType) ? draft.shareType : available[0].key;
+
+    function renderReadonlyBody() {
+      teardownNowPlaying();
+      const bodyEl = container.querySelector(".share-mode-body");
+      bodyEl.innerHTML = "";
+      if (viewMode === "text") {
+        bodyEl.innerHTML = `<div class="readonly-content">${esc(draft.shareText)}</div>`;
+      } else if (viewMode === "music") {
+        mountMusicReadonly(bodyEl);
+      } else {
+        renderLinkField(bodyEl, { getValue: () => draft.shareLink, setValue: () => {}, editable: false });
+      }
+    }
+
+    // 하나만 적었으면 굳이 토글 없이 그것만 바로 보여줘요. 여러 개 적었으면
+    // 적어둔 것들만 토글 버튼으로 보여줘요.
+    if (available.length > 1) {
       container.innerHTML = `
         <div class="share-mode-toggle">
-          <button type="button" class="share-mode-btn" data-share-mode="link">링크</button>
-          <button type="button" class="share-mode-btn" data-share-mode="text">글</button>
+          ${available.map((m) => `<button type="button" class="share-mode-btn" data-share-mode="${m.key}">${m.label}</button>`).join("")}
         </div>
         <div class="share-mode-body"></div>
       `;
-      const bodyEl = container.querySelector(".share-mode-body");
-      function renderViewBody() {
+      function updateActiveBtn() {
         container.querySelectorAll(".share-mode-btn").forEach((btn) => {
           btn.classList.toggle("active", btn.dataset.shareMode === viewMode);
         });
-        if (viewMode === "text") {
-          bodyEl.innerHTML = `<div class="readonly-content">${esc(draft.shareText)}</div>`;
-        } else {
-          bodyEl.innerHTML = "";
-          renderLinkField(bodyEl, { getValue: () => draft.shareLink, setValue: () => {}, editable: false });
-        }
       }
       container.querySelectorAll(".share-mode-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           viewMode = btn.dataset.shareMode;
-          renderViewBody();
+          updateActiveBtn();
+          renderReadonlyBody();
         });
       });
-      renderViewBody();
-      return;
+      updateActiveBtn();
+    } else {
+      container.innerHTML = `<div class="share-mode-body"></div>`;
     }
-    if (hasText) {
-      container.innerHTML = `<div class="readonly-content">${esc(draft.shareText)}</div>`;
-      return;
-    }
-    container.innerHTML = "";
-    renderLinkField(container, {
-      getValue: () => draft.shareLink,
-      setValue: (v) => { draft.shareLink = v; },
-      editable: false,
-    });
+    renderReadonlyBody();
     return;
   }
 
   container.innerHTML = `
     <div class="share-mode-toggle">
-      <button type="button" class="share-mode-btn" data-share-mode="link">링크</button>
-      <button type="button" class="share-mode-btn" data-share-mode="text">글</button>
+      ${SHARE_MODES.map((m) => `<button type="button" class="share-mode-btn" data-share-mode="${m.key}">${m.label}</button>`).join("")}
     </div>
     <div class="share-mode-body"></div>
   `;
   const bodyEl = container.querySelector(".share-mode-body");
 
-  // 링크 모드와 글 모드는 서로 다른 내용을 담는 별개의 칸이에요(draft.shareLink
-  // / draft.shareText). 토글을 바꿔도 다른 모드에 입력했던 텍스트가 섞여
-  // 보이지 않아요 — shareType은 "지금 어느 쪽을 보여줄지"만 결정합니다.
+  // 링크/글/음악 모드는 서로 다른 내용을 담는 별개의 칸이에요(draft.shareLink
+  // / draft.shareText / draft.music). 토글을 바꿔도 다른 모드에 입력했던
+  // 내용이 섞여 보이지 않아요 — shareType은 "지금 어느 쪽을 보여줄지"만
+  // 결정합니다.
   function mountBody() {
     container.querySelectorAll(".share-mode-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.shareMode === (draft.shareType || "link"));
     });
     bodyEl.innerHTML = "";
-    if (draft.shareType === "text") {
+    const mode = draft.shareType || "link";
+    if (mode === "text") {
       const textarea = document.createElement("textarea");
       textarea.id = "share-text-input";
       textarea.className = "share-text-input";
@@ -859,6 +963,8 @@ function mountShareField(container, editable) {
         markDirty();
         autoGrowTextarea(e.target);
       });
+    } else if (mode === "music") {
+      mountMusicEditor(bodyEl);
     } else {
       renderLinkField(bodyEl, {
         getValue: () => draft.shareLink,
@@ -1203,70 +1309,65 @@ function autoGrowTextarea(textarea) {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
+// 예전 Keep/Problem/Try 3칸 때 "Problem" 칸에 이미 써둔 내용이 있으면,
+// 더 이상 새로 쓸 순 없지만 사라지지 않게 읽기 전용으로 보여줘요.
+function legacyProblemBlockHtml(problemText) {
+  if (!problemText || !problemText.trim()) return "";
+  return `
+      <div class="kpt-field">
+        <div class="kpt-label"><strong>이전 메모</strong><span>예전 "아쉬웠던 일" 칸에 남겨둔 내용이에요</span></div>
+        <div class="readonly-content">${esc(problemText)}</div>
+      </div>`;
+}
+
 function renderEntryBody(kind, n, person, isOwner) {
   const dateLine = document.getElementById("date-line");
   const contentEl = document.getElementById("entry-content");
   const photoGrid = document.getElementById("photo-grid");
+  const w = periodsFor(kind).find((x) => x.n === n);
+  const fields = retroTryFields(draft, w);
 
   dateLine.textContent = draft.updatedAt ? `작성 시간 ${formatDateTime(draft.updatedAt)}` : "아직 저장 전이에요";
 
   teardownNowPlaying();
 
   if (!isOwner) {
-    const musicSource = detectMusicSource(draft.music);
     contentEl.innerHTML =
-      KPT_FIELDS.map(
+      fields.map(
         (f) => `
       <div class="kpt-field">
-        <div class="kpt-label"><strong>${f.title}</strong><span>${f.desc}</span></div>
+        <div class="kpt-label kpt-label--question"><strong>${f.title}</strong><span>${f.desc}</span></div>
         <div class="readonly-content">${draft[f.key] ? esc(draft[f.key]) : "작성하지 않았어요."}</div>
       </div>`
       ).join("") +
+      legacyProblemBlockHtml(draft.problem) +
       `
       <div class="kpt-field">
         <div class="kpt-label"><strong>${SHARE_FIELD.title}</strong><span>${SHARE_FIELD.desc}</span></div>
         <div id="share-field-mount"></div>
-      </div>` +
-      `
-      <div class="kpt-field">
-        <div class="kpt-label"><strong>${MUSIC_FIELD.title}</strong><span>${MUSIC_FIELD.desc}</span></div>
-        ${
-          draft.music
-            ? musicSource
-              ? `<div class="now-playing" id="now-playing-readonly"></div>`
-              : `<div class="readonly-content">유튜브 또는 사운드클라우드 링크가 아니에요: ${esc(draft.music)}</div>`
-            : `<div class="readonly-content">작성하지 않았어요.</div>`
-        }
       </div>`;
     mountShareField(document.getElementById("share-field-mount"), false);
-    if (musicSource) {
-      mountNowPlaying(document.getElementById("now-playing-readonly"), musicSource, {
-        getTitle: () => draft.musicTitle,
-        editable: false,
-      });
-    }
   } else {
     contentEl.innerHTML =
-      KPT_FIELDS.map(
+      fields.map(
         (f) => `
       <div class="kpt-field">
-        <div class="kpt-label"><strong>${f.title}</strong><span>${f.desc}</span></div>
+        <div class="kpt-label kpt-label--question">
+          <strong>${f.title}</strong><span>${f.desc}</span>
+          <button type="button" class="question-reroll-btn" id="reroll-${f.key}" ${
+            (draft[f.rerollsField] ?? QUESTION_REROLL_LIMIT) <= 0 ? "disabled" : ""
+          }>질문변경 기회 (${Math.max(0, draft[f.rerollsField] ?? QUESTION_REROLL_LIMIT)}/${QUESTION_REROLL_LIMIT})</button>
+        </div>
         <textarea id="kpt-${f.key}"></textarea>
       </div>`
       ).join("") +
+      legacyProblemBlockHtml(draft.problem) +
       `
       <div class="kpt-field">
         <div class="kpt-label"><strong>${SHARE_FIELD.title}</strong><span>${SHARE_FIELD.desc}</span></div>
         <div id="share-field-mount"></div>
-      </div>` +
-      `
-      <div class="kpt-field">
-        <div class="kpt-label"><strong>${MUSIC_FIELD.title}</strong><span>${MUSIC_FIELD.desc}</span></div>
-        <input type="url" id="kpt-music" placeholder="유튜브 또는 사운드클라우드 링크" />
-        <div class="now-playing-hint" id="music-hint" hidden>유튜브 또는 사운드클라우드 링크 형식이 아니에요. 링크를 다시 확인해주세요.</div>
-        <div class="now-playing" id="now-playing-edit" hidden></div>
       </div>`;
-    KPT_FIELDS.forEach((f) => {
+    fields.forEach((f) => {
       const textarea = document.getElementById(`kpt-${f.key}`);
       textarea.value = draft[f.key];
       applyFieldCleanState(textarea, draft[f.key]);
@@ -1277,43 +1378,31 @@ function renderEntryBody(kind, n, person, isOwner) {
         markDirty();
         autoGrowTextarea(e.target);
       });
+
+      const rerollBtn = document.getElementById(`reroll-${f.key}`);
+      rerollBtn.addEventListener("click", async () => {
+        const currentLeft = draft[f.rerollsField] ?? QUESTION_REROLL_LIMIT;
+        if (currentLeft <= 0) return;
+        const currentQuestion = f.desc;
+        const pool = f.bank.filter((q) => q !== currentQuestion);
+        const pick = (pool.length ? pool : f.bank)[Math.floor(Math.random() * (pool.length ? pool.length : f.bank.length))];
+        const nextLeft = currentLeft - 1;
+        rerollBtn.disabled = true;
+        try {
+          const saveFn = kind === "month" ? store.saveMonthEntry : store.saveEntry;
+          await saveFn(n, person, { [f.questionField]: pick, [f.rerollsField]: nextLeft });
+          draft[f.questionField] = pick;
+          draft[f.rerollsField] = nextLeft;
+          renderEntryBody(kind, n, person, isOwner);
+        } catch (err) {
+          console.error(err);
+          alert("질문을 다시 뽑는 데 실패했어요. 잠시 후 다시 시도해주세요.");
+          rerollBtn.disabled = false;
+        }
+      });
     });
 
     mountShareField(document.getElementById("share-field-mount"), true);
-
-    const musicInput = document.getElementById("kpt-music");
-    const musicHint = document.getElementById("music-hint");
-    const musicPreview = document.getElementById("now-playing-edit");
-    let previewMusicKey = null;
-    function syncMusicPreview() {
-      const value = (draft.music || "").trim();
-      const source = detectMusicSource(value);
-      musicHint.hidden = !(value && !source);
-      const key = source ? `${source.type}:${source.id || source.url}` : null;
-      if (key === previewMusicKey) return;
-      previewMusicKey = key;
-      teardownNowPlaying();
-      if (source) {
-        musicPreview.hidden = false;
-        mountNowPlaying(musicPreview, source, {
-          getTitle: () => draft.musicTitle,
-          setTitle: (v) => { draft.musicTitle = v; },
-          editable: true,
-        });
-      } else {
-        musicPreview.hidden = true;
-        musicPreview.innerHTML = "";
-      }
-    }
-    musicInput.value = draft.music;
-    applyFieldCleanState(musicInput, draft.music);
-    musicInput.addEventListener("input", (e) => {
-      draft.music = e.target.value;
-      e.target.classList.remove("is-clean");
-      markDirty();
-      syncMusicPreview();
-    });
-    syncMusicPreview();
   }
 
   fillPhotoGrid(photoGrid, isOwner);
@@ -1718,9 +1807,10 @@ async function doSave(kind, n, person) {
   btn.textContent = "저장 중...";
   try {
     const saveFn = kind === "month" ? store.saveMonthEntry : store.saveEntry;
+    const w = periodsFor(kind).find((x) => x.n === n);
+    const fields = retroTryFields(draft, w);
     const payload = {
       keep: draft.keep,
-      problem: draft.problem,
       try: draft.try,
       shareLink: draft.shareLink,
       shareText: draft.shareText,
@@ -1728,6 +1818,13 @@ async function doSave(kind, n, person) {
       music: draft.music,
       musicTitle: draft.musicTitle,
     };
+    // 질문 문구를 지금 보이는 그대로 이 회고 글에 고정해둬요 — 나중에
+    // 어드민이 그 주차의 기본 질문을 바꿔도, 이미 쓴 글의 질문은 안
+    // 바뀌도록(그리고 다시 뽑기 횟수도 함께 저장).
+    fields.forEach((f) => {
+      payload[f.questionField] = f.desc;
+      payload[f.rerollsField] = draft[f.rerollsField] ?? QUESTION_REROLL_LIMIT;
+    });
     // 사진은 실제로 바뀌었을 때만 같이 보내요 — 안 그러면 텍스트 한 줄만
     // 고쳐도 매번 사진 전체(최대 수백 KB)를 다시 업로드하게 돼요.
     if (photosDirty) payload.photos = draft.photos;
@@ -1735,7 +1832,7 @@ async function doSave(kind, n, person) {
     dirty = false;
     photosDirty = false;
     updateSaveStatus();
-    KPT_FIELDS.forEach((f) => {
+    fields.forEach((f) => {
       const textarea = document.getElementById(`kpt-${f.key}`);
       if (textarea) applyFieldCleanState(textarea, draft[f.key]);
     });
