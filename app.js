@@ -668,6 +668,27 @@ function renderEntry(kind, n, person) {
     };
     dirty = false;
     photosDirty = false;
+
+    // 이 회고 글에 아직 질문이 한 번도 안 뽑혔으면(새로 생긴 주차 등), 모두가
+    // 똑같은 기본 문구를 보는 대신 사람마다 다른 질문이 나오도록 지금 한 번
+    // 랜덤으로 뽑아서 바로 고정해둬요. 남의 글을 구경만 하는 사람 때문에
+    // 함부로 바뀌지 않도록 글쓴이 본인이 열었을 때만 저장해요.
+    if (isOwner) {
+      const patch = {};
+      if (!entry?.retroQuestion) {
+        draft.retroQuestion = RETRO_QUESTIONS[Math.floor(Math.random() * RETRO_QUESTIONS.length)];
+        patch.retroQuestion = draft.retroQuestion;
+      }
+      if (!entry?.commitQuestion) {
+        draft.commitQuestion = COMMIT_QUESTIONS[Math.floor(Math.random() * COMMIT_QUESTIONS.length)];
+        patch.commitQuestion = draft.commitQuestion;
+      }
+      if (Object.keys(patch).length) {
+        const saveFn = kind === "month" ? store.saveMonthEntry : store.saveEntry;
+        saveFn(n, person, patch).catch((err) => console.error(err));
+      }
+    }
+
     renderEntryBody(kind, n, person, isOwner);
   });
 
